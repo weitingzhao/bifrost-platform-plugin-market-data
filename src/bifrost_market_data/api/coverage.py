@@ -400,9 +400,17 @@ def query_greeks_coverage(
     return {"ok": True, "rows": rows, "count": len(rows), "symbol": sym}
 
 
+# The most rows GET /coverage/contracts returns in one answer; the answer
+# carries it so pages read the cap instead of writing it down.
+CONTRACTS_MAX_LIMIT = 500
+
+
 def query_contracts_coverage(conn: Any, *, limit: int = 100) -> dict[str, Any]:
+    """Option contract coverage per underlying, largest first. The answer says
+    the limit used, the most allowed, and whether more underlyings remain."""
+    page = {"limit": limit, "max_limit": CONTRACTS_MAX_LIMIT, "truncated": False}
     if not table_exists(conn, "market", "option_contract"):
-        return {"ok": True, "rows": [], "count": 0}
+        return {"ok": True, "rows": [], "count": 0, **page}
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -419,9 +427,11 @@ def query_contracts_coverage(conn: Any, *, limit: int = 100) -> dict[str, Any]:
             ORDER BY contract_count DESC, symbol ASC
             LIMIT %s
             """,
-            (limit,),
+            (limit + 1,),
         )
         raw = cur.fetchall() or []
+    page["truncated"] = len(raw) > limit
+    raw = raw[:limit]
     cols = (
         "symbol",
         "contract_count",
@@ -432,7 +442,7 @@ def query_contracts_coverage(conn: Any, *, limit: int = 100) -> dict[str, Any]:
         "newest_updated_at",
     )
     rows = [row_dict(r, cols) for r in raw]
-    return {"ok": True, "rows": rows, "count": len(rows)}
+    return {"ok": True, "rows": rows, "count": len(rows), **page}
 
 
 def query_option_contracts_reference_gap(
@@ -1048,7 +1058,7 @@ def coverage_greeks(
 
 
 @router.get("/contracts")
-def coverage_contracts(limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
+def coverage_contracts(limit: int = Query(100, ge=1, le=CONTRACTS_MAX_LIMIT)) -> dict[str, Any]:
     conn = require_db()
     try:
         return query_contracts_coverage(conn, limit=limit)
