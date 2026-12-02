@@ -6,7 +6,12 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from bifrost_market_data.api.deps import recheck_schema_guard, startup_error, startup_ok
+from bifrost_market_data.api.deps import (
+    recheck_schema_guard,
+    startup_error,
+    startup_ok,
+    write_token_expected,
+)
 
 router = APIRouter(tags=["health"])
 
@@ -51,4 +56,7 @@ def health() -> dict[str, Any]:
         "db": db,
         "startup_ok": guard_ok,
         "startup_error": startup_error(),
+        # Whether write routes check a token ("armed") or let any caller
+        # through ("open", no MARKET_DATA_WRITE_TOKEN). Never the token.
+        "write_auth": "armed" if write_token_expected() else "open",
     }
