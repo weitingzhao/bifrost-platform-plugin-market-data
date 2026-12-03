@@ -58,10 +58,11 @@ class _Cur:
             # (underlying, underlying_price, underlying_price_source), one per
             # name, as the per-underlying lateral hands it back. A name absent
             # from the fixture has no snapshot row at the anchor and so no row here.
+            # An optional fifth element is the session's snapshot volume.
             self._rows = [
-                (u, px, src, act)
-                for u, px, src, act in d.get("chain_spot", [])
-                if scope is None or u in scope
+                tuple(r) + (None,) * (5 - len(r))
+                for r in d.get("chain_spot", [])
+                if scope is None or r[0] in scope
             ]
         elif "from raw_market.option_snapshot" in q:
             self._rows = _scoped("snapshot")
@@ -1136,6 +1137,29 @@ def test_a_limit_the_vendor_will_not_move_is_a_boundary_not_a_fault() -> None:
     assert _by_id(_spot_report(both))["chain_spot"]["severity"] == "warn"
 
 
+def test_an_active_ticker_that_printed_no_trade_is_a_boundary() -> None:
+    """2026-12-02, AES and TECH: both still active in raw_market.ticker, the
+    whole-market snapshot listed them at close 0 / volume 0 and minute bars
+    ended 12-01 (deal pins near 15.03 and 72.9). The check called the pull at
+    fault and held the report amber for 13 hours; no refetch reaches a close
+    that was never printed. The control: the same name with no snapshot row
+    (volume unknown) is still the pull's fault.
+    """
+    untraded = [(u, 100.0, "vendor", True) for u in UNIVERSE[:-1]] + [
+        (UNIVERSE[-1], None, None, True, 0)
+    ]
+    rep = _spot_report(untraded)
+    f = _by_id(rep)["chain_spot"]
+    assert f["severity"] == "boundary"
+    assert "printed no trade" in f["detail"] and UNIVERSE[-1] in f["detail"]
+    assert rep["verdict"] != "degraded"
+
+    unknown = [(u, 100.0, "vendor", True) for u in UNIVERSE[:-1]] + [
+        (UNIVERSE[-1], None, None, True, None)
+    ]
+    assert _by_id(_spot_report(unknown))["chain_spot"]["severity"] == "warn"
+
+
 def test_the_summary_accounts_for_every_severity() -> None:
     """A hard-coded "crit · warn · ok" dropped findings out of the count the
     moment a fourth severity existed, and the line still read as complete."""
@@ -1248,9 +1272,10 @@ def test_the_spot_probe_reads_one_contract_per_underlying() -> None:
     assert "distinct on" not in q, "a sort over every chain row at the anchor"
     assert q.count("cross join lateral") == 2 and q.count("limit 1") == 2
     assert "v.option_ticker = one.option_ticker and v.snapshot_ts = %s" in q
-    syms, *anchors = params
+    syms, *anchors, session = params
     assert sorted(syms) == sorted(UNIVERSE)
     assert anchors == [doc.session_anchor(SESSION)] * 2
+    assert session == SESSION and "ss.session_date = %s" in q
 
 
 def test_the_vendor_label_has_one_definition() -> None:

@@ -850,6 +850,13 @@ class ChainSpot:
     #: and never reads it. It only says which of the two a reader is looking at,
     #: and it is all the probe has: we store ``active``, not ``delisted_utc``.
     ticker_active: bool
+    #: False when the vendor's whole-market snapshot for the session reports the
+    #: name with zero volume: no trade printed, so there is no close to drop.
+    #: Measured 2026-12-02 on AES and TECH: both pinned near a deal price for
+    #: weeks, minute bars end on 12-01, the 12-02 snapshot row is close 0 and
+    #: volume 0, and raw_market.ticker still calls both active. None when the
+    #: snapshot has no row for the name (it says nothing either way).
+    traded: bool | None = None
 
 
 def _chain_spots(
@@ -890,7 +897,8 @@ def _chain_spots(
                 """
                 /* doctor: chain-spot */
                 SELECT u.underlying, s.underlying_price, s.underlying_price_source,
-                       COALESCE(t.active, false) AS ticker_active
+                       COALESCE(t.active, false) AS ticker_active,
+                       ss.volume AS snapshot_volume
                 FROM unnest(%s::text[]) AS u(underlying)
                 CROSS JOIN LATERAL (
                     SELECT os.option_ticker
@@ -905,9 +913,11 @@ def _chain_spots(
                     LIMIT 1
                 ) s
                 LEFT JOIN raw_market.ticker t ON t.symbol = u.underlying
+                LEFT JOIN raw_market.stock_snapshot ss
+                  ON ss.symbol = u.underlying AND ss.session_date = %s
                 ORDER BY u.underlying
                 """,
-                (syms, anchor, anchor),
+                (syms, anchor, anchor, session),
             )
             rows = cur.fetchall() if hasattr(cur, "fetchall") else []
     except Exception as exc:  # noqa: BLE001 -- an unanswerable check is not a clean one
@@ -917,14 +927,15 @@ def _chain_spots(
     out: list[ChainSpot] = []
     for row in rows or []:
         if isinstance(row, Mapping):
-            und, price, src, active = (
+            und, price, src, active, vol = (
                 row.get("underlying"),
                 row.get("underlying_price"),
                 row.get("underlying_price_source"),
                 row.get("ticker_active"),
+                row.get("snapshot_volume"),
             )
         else:
-            und, price, src, active = (tuple(row) + (None, None, None, None))[:4]
+            und, price, src, active, vol = (tuple(row) + (None,) * 5)[:5]
         if not und:
             continue
         out.append(
@@ -933,6 +944,7 @@ def _chain_spots(
                 float(price) if price is not None else None,
                 str(src) if src is not None else None,
                 bool(active),
+                None if vol is None else float(vol) > 0,
             )
         )
     return out
@@ -979,7 +991,16 @@ def _chain_spot_finding(
             "and none was accused. See API log.",
             session=session_s,
         )
-    unpriced_live = sorted(s.underlying for s in spots if s.price is None and s.ticker_active)
+    unpriced_live = sorted(
+        s.underlying
+        for s in spots
+        if s.price is None and s.ticker_active and s.traded is not False
+    )
+    untraded = sorted(
+        s.underlying
+        for s in spots
+        if s.price is None and s.ticker_active and s.traded is False
+    )
     unpriced_gone = sorted(
         s.underlying for s in spots if s.price is None and not s.ticker_active
     )
@@ -1002,6 +1023,14 @@ def _chain_spot_finding(
             f"so the whole-market pull dropped a name it should have had and "
             f"Research's ATM IV cannot see their chains: {_sample(unpriced_live)}."
         )
+    if untraded:
+        parts.append(
+            f"{len(untraded)} carry no spot and printed no trade for the session "
+            f"(the vendor's whole-market snapshot lists them at volume 0), though "
+            f"raw_market.ticker still calls them active: {_sample(untraded)}. "
+            "No close exists to refetch; a name that stopped trading on a deal "
+            "or a halt reads this way until the vendor marks it inactive."
+        )
     if unpriced_gone:
         parts.append(
             f"{len(unpriced_gone)} carry no spot and raw_market.ticker no longer "
@@ -1014,17 +1043,21 @@ def _chain_spot_finding(
         )
     # A derived spot and a delisted ticker are both limits the vendor will not
     # move; only a live ticker missing from the whole-market pull is ours.
-    severity = "warn" if unpriced_live else ("boundary" if (unpriced_gone or derived) else "ok")
+    severity = (
+        "warn"
+        if unpriced_live
+        else ("boundary" if (unpriced_gone or untraded or derived) else "ok")
+    )
     return Finding(
         f"chain_spot:{session_s}",
         "eod-pipeline",
         severity,
         "Spot behind the chain",
         "every chain carries a spot",
-        len(unpriced_live) + len(unpriced_gone),
+        len(unpriced_live) + len(untraded) + len(unpriced_gone),
         " ".join(parts),
         session=session_s,
-        missing_sample=(unpriced_live + unpriced_gone)[:12],
+        missing_sample=(unpriced_live + untraded + unpriced_gone)[:12],
     )
 
 
