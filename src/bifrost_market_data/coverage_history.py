@@ -32,6 +32,7 @@ import logging
 from typing import Any, Iterable, Mapping
 
 from bifrost_market_data.verdicts import diff
+from bifrost_market_data.rows import tuple_rows as _rows
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +51,6 @@ def digest(verdicts: Mapping[str, Any]) -> str:
     """
     blob = json.dumps(verdicts, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
-
-def _rows(cur: Any) -> list[tuple[Any, ...]]:
-    fetched = cur.fetchall() if hasattr(cur, "fetchall") else []
-    return [tuple(r.values()) if isinstance(r, Mapping) else tuple(r) for r in fetched or []]
 
 
 def _loads(v: Any) -> dict[str, Any]:

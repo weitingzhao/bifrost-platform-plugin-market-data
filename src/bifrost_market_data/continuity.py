@@ -26,6 +26,7 @@ from datetime import date, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
 from bifrost_market_data.contracts import DatasetContract
+from bifrost_market_data.rows import tuple_rows as _rows
 
 logger = logging.getLogger(__name__)
 
@@ -125,11 +126,6 @@ def narrow_days(
             continue
         out.append((day, n, int(baseline)))
     return out
-
-
-def _rows(cur: Any) -> list[tuple[Any, ...]]:
-    fetched = cur.fetchall() if hasattr(cur, "fetchall") else []
-    return [tuple(r.values()) if isinstance(r, Mapping) else tuple(r) for r in fetched or []]
 
 
 def per_day_counts(

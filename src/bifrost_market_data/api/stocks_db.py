@@ -25,18 +25,6 @@ _BARS_COLS = ("symbol", "bar_date", "open", "high", "low", "close", "volume")
 _CLOSE_COLS = ("symbol", "bar_date", "close")
 
 
-def _parse_symbols(raw: str) -> list[str]:
-    """Split comma-separated symbols, normalize, deduplicate preserving order."""
-    seen: set[str] = set()
-    result: list[str] = []
-    for part in raw.split(","):
-        sym = normalize_symbol(part)
-        if sym and sym not in seen:
-            seen.add(sym)
-            result.append(sym)
-    return result
-
-
 def _bar_row(row: Any, columns: tuple[str, ...]) -> dict[str, Any]:
     """Serialize a bar row, renaming bar_date → bar_time for consumer compat."""
     d = row_dict(row, columns)
@@ -125,7 +113,7 @@ def stocks_db_bars_daily(
     days: int = Query(400, ge=1, le=3000, description="Lookback days"),
 ) -> dict[str, Any]:
     """Multi-symbol daily OHLCV from local DB (market.stock_daily)."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -143,7 +131,7 @@ def stocks_db_bars_daily_close(
     days: int = Query(420, ge=1, le=3000, description="Lookback days"),
 ) -> dict[str, Any]:
     """Multi-symbol close-only series from local DB (market.stock_daily)."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -605,7 +593,7 @@ def stocks_db_bars_benchmark(
     on_or_before: str | None = Query(None, description="Date YYYY-MM-DD (default: today)"),
 ) -> dict[str, Any]:
     """Latest daily bar on or before date per symbol."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -652,7 +640,7 @@ def stocks_db_bars_coverage(
     symbols: str = Query(..., description="Comma-separated symbols"),
 ) -> dict[str, Any]:
     """Per-symbol bar coverage for stock_daily and stock_minute."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()

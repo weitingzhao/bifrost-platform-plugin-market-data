@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Protocol, Sequence
+from bifrost_market_data.rows import tuple_rows as _rows
 
 logger = logging.getLogger(__name__)
 
@@ -87,14 +88,6 @@ class _Cursor(Protocol):
     def execute(self, query: str, params: Any = None) -> Any: ...
 
     def fetchall(self) -> Sequence[Any]: ...
-
-
-def _rows(cur: _Cursor) -> list[tuple[Any, ...]]:
-    fetched = cur.fetchall() if hasattr(cur, "fetchall") else []
-    out: list[tuple[Any, ...]] = []
-    for r in fetched or []:
-        out.append(tuple(r.values()) if hasattr(r, "values") else tuple(r))
-    return out
 
 
 def mismatched_roots(cur: _Cursor) -> list[tuple[str, str]]:

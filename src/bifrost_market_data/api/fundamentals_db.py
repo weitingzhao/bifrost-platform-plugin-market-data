@@ -52,18 +52,6 @@ _TIMEFRAME_ALIASES = {"trailing_twelve_months": "ttm"}
 _ACCEPTED_TIMEFRAMES = _VALID_TIMEFRAMES | frozenset(_TIMEFRAME_ALIASES)
 
 
-def _parse_symbols(raw: str) -> list[str]:
-    """Split comma-separated symbols, normalize, deduplicate preserving order."""
-    seen: set[str] = set()
-    result: list[str] = []
-    for part in raw.split(","):
-        sym = normalize_symbol(part)
-        if sym and sym not in seen:
-            seen.add(sym)
-            result.append(sym)
-    return result
-
-
 # ---------------------------------------------------------------------------
 # Query helpers
 # ---------------------------------------------------------------------------
@@ -289,7 +277,7 @@ def fundamentals_db_short_interest(
     settlements: int = Query(6, ge=1, le=200, description="Number of settlement periods per symbol"),
 ) -> dict[str, Any]:
     """Batch short interest from local DB (raw_market.stock_financials)."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -307,7 +295,7 @@ def fundamentals_db_short_volume(
     trade_days: int = Query(60, ge=1, le=500, description="Number of trade days per symbol"),
 ) -> dict[str, Any]:
     """Batch short volume from local DB (raw_market.stock_financials)."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()

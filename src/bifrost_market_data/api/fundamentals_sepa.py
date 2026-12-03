@@ -37,17 +37,6 @@ _VALID_REPORT_TYPES = frozenset({
 _VALID_PERIOD_TYPES = frozenset({"quarterly", "annual"})
 
 
-def _parse_symbols(raw: str) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for part in raw.split(","):
-        sym = normalize_symbol(part)
-        if sym and sym not in seen:
-            seen.add(sym)
-            result.append(sym)
-    return result
-
-
 def _date_str(val: Any) -> str | None:
     if val is None:
         return None
@@ -601,7 +590,7 @@ def sepa_financials_batch(
     limit: int = Query(20, ge=1, le=200, description="Max rows per symbol"),
 ) -> dict[str, Any]:
     """Batch financials with raw jsonb data for SEPA evaluation."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     if report_type not in _VALID_REPORT_TYPES:
@@ -659,7 +648,7 @@ def sepa_income_ext_batch(
     symbols: str = Query(..., description="Comma-separated stock symbols"),
 ) -> dict[str, Any]:
     """Batch quarterly income-statement rows for ext evaluators."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -679,7 +668,7 @@ def sepa_balance_sheet_ext_batch(
     max_quarters: int = Query(6, ge=1, le=40, description="Max quarterly rows per symbol"),
 ) -> dict[str, Any]:
     """Batch quarterly balance-sheet rows (latest N) for ext evaluators."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -702,7 +691,7 @@ def sepa_cash_flow_ext_batch(
     max_quarters: int = Query(6, ge=1, le=40, description="Max quarterly rows per symbol"),
 ) -> dict[str, Any]:
     """Batch quarterly cash-flow rows (latest N) for ext evaluators."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -724,7 +713,7 @@ def sepa_ratios_latest_batch(
     symbols: str = Query(..., description="Comma-separated stock symbols"),
 ) -> dict[str, Any]:
     """Latest ratios row per symbol (DISTINCT ON period_date DESC)."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -741,7 +730,7 @@ def sepa_short_interest_latest_batch(
     max_rows: int = Query(2, ge=1, le=50, description="Max rows per symbol"),
 ) -> dict[str, Any]:
     """Latest N short-interest rows per symbol with raw jsonb data."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()
@@ -759,7 +748,7 @@ def sepa_short_volume_recent_batch(
     max_days: int = Query(10, ge=1, le=200, description="Max rows per symbol"),
 ) -> dict[str, Any]:
     """Latest N short-volume rows per symbol with raw jsonb data."""
-    parsed = _parse_symbols(symbols)
+    parsed = normalize_symbols(symbols.split(","))
     if not parsed:
         raise HTTPException(status_code=400, detail="No valid symbols provided")
     conn = require_db()

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
+from bifrost_market_data.rows import tuple_rows as _rows
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +68,6 @@ WHERE (created_at >= %(since)s AND created_at < %(until)s)
    OR (finished_at >= %(since)s AND finished_at < %(until)s)
 GROUP BY 1
 """
-
-
-def _rows(cur: Any) -> list[tuple[Any, ...]]:
-    out = cur.fetchall() if hasattr(cur, "fetchall") else []
-    return [tuple(r.values()) if isinstance(r, Mapping) else tuple(r) for r in out or []]
 
 
 def take_sample(
