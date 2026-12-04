@@ -370,8 +370,11 @@ def polygon_key_configured() -> bool:
 WRITE_TOKEN_HEADER = "X-Market-Data-Write-Token"
 
 
+WRITE_OPEN_ENV = "MARKET_DATA_WRITE_OPEN"
+
+
 def write_token_expected() -> str:
-    """Operator token for Plugin write routes (unarmed when empty)."""
+    """Operator token for Plugin write routes (empty: not configured)."""
     return (
         os.environ.get("MARKET_DATA_WRITE_TOKEN", "").strip()
         or os.environ.get("PLUGIN_OPERATOR_TOKEN", "").strip()
@@ -395,16 +398,30 @@ def presented_write_token(request: Request) -> str:
     return ""
 
 
-def require_write_token(request: Request) -> None:
-    """FastAPI dependency: POST/DELETE ingest requires operator token when armed.
+def write_open() -> bool:
+    """True only when the deployment opted out of write auth on purpose."""
+    return os.environ.get(WRITE_OPEN_ENV, "").strip().lower() in ("1", "true", "yes")
 
-    When no token is configured, writes stay open (NetworkPolicy-only). Cluster
-    arms ``MARKET_DATA_WRITE_TOKEN`` together with Trade writer env so IB bars
-    keep working.
+
+def write_auth_mode() -> str:
+    """armed (token checked), open (explicit opt-out) or closed (no token: writes refused)."""
+    if write_token_expected():
+        return "armed"
+    return "open" if write_open() else "closed"
+
+
+def require_write_token(request: Request) -> None:
+    """FastAPI dependency: POST/DELETE ingest requires the operator token.
+
+    With no token configured, writes are refused unless ``MARKET_DATA_WRITE_OPEN``
+    is set (local runs). A missing Secret key therefore fails closed instead of
+    leaving writes open to any in-cluster caller (sweep 6, 2026-12-02).
     """
     expected = write_token_expected()
     if not expected:
-        return
+        if write_open():
+            return
+        raise HTTPException(status_code=401, detail="write token not configured")
     got = presented_write_token(request)
     if not got:
         raise HTTPException(status_code=401, detail="operator token required")

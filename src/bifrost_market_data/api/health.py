@@ -10,7 +10,7 @@ from bifrost_market_data.api.deps import (
     recheck_schema_guard,
     startup_error,
     startup_ok,
-    write_token_expected,
+    write_auth_mode,
 )
 
 router = APIRouter(tags=["health"])
@@ -56,7 +56,7 @@ def health() -> dict[str, Any]:
         "db": db,
         "startup_ok": guard_ok,
         "startup_error": startup_error(),
-        # Whether write routes check a token ("armed") or let any caller
-        # through ("open", no MARKET_DATA_WRITE_TOKEN). Never the token.
-        "write_auth": "armed" if write_token_expected() else "open",
+        # armed: writes check a token; open: MARKET_DATA_WRITE_OPEN opt-out;
+        # closed: no token configured, writes refused. Never the token.
+        "write_auth": write_auth_mode(),
     }

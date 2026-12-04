@@ -1,4 +1,5 @@
-"""Write-path operator token: unarmed allows POST; armed requires Bearer."""
+"""Write-path operator token: armed requires Bearer; with no token, writes are
+refused unless MARKET_DATA_WRITE_OPEN is set (sweep 6, 2026-12-02)."""
 
 from __future__ import annotations
 
@@ -7,14 +8,28 @@ from fastapi.testclient import TestClient
 from bifrost_market_data.api.app import create_app
 
 
-def test_write_unarmed_allows_post_without_token(monkeypatch) -> None:
+def _clear_tokens(monkeypatch) -> None:
     monkeypatch.delenv("MARKET_DATA_WRITE_TOKEN", raising=False)
     monkeypatch.delenv("PLUGIN_OPERATOR_TOKEN", raising=False)
     monkeypatch.delenv("PLATFORM_OPERATOR_TOKEN", raising=False)
+
+
+def test_write_open_opt_out_allows_post_without_token(monkeypatch) -> None:
+    _clear_tokens(monkeypatch)
+    monkeypatch.setenv("MARKET_DATA_WRITE_OPEN", "1")
     client = TestClient(create_app())
-    # Validation 400 (empty rows) proves we passed auth, not 401.
+    # Validation 422 (empty rows) proves we passed auth, not 401.
     resp = client.post("/market/stocks/bars/ingest", json={"rows": []})
     assert resp.status_code == 422
+
+
+def test_write_without_token_or_opt_out_is_401(monkeypatch) -> None:
+    # Control for the test above: same request, no opt-out.
+    _clear_tokens(monkeypatch)
+    monkeypatch.delenv("MARKET_DATA_WRITE_OPEN", raising=False)
+    client = TestClient(create_app())
+    resp = client.post("/market/stocks/bars/ingest", json={"rows": []})
+    assert resp.status_code == 401
 
 
 def test_write_armed_without_token_is_401(monkeypatch) -> None:
