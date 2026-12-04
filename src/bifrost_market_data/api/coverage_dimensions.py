@@ -10,6 +10,8 @@ any option history and no surface could say so.
 Read-only.
 """
 
+# lands: ZONE-3.2 kind: measure
+
 from __future__ import annotations
 
 import logging

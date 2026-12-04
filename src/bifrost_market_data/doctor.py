@@ -2300,6 +2300,7 @@ def probe_vendor(
         return {"reachable": False, "status_code": None, "detail": f"vendor unreachable: {exc}"}
 
 
+# lands: ZONE-3.3 kind: do
 def heal(
     conn: Any,
     *,
