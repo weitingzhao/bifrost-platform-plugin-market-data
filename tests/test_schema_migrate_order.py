@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +17,9 @@ def _images(path: Path) -> list[dict]:
 
 
 def _kinds(kustomization: str) -> list[str]:
+    # The python CI image has no kubectl (12-06); the render check runs where kubectl is.
+    if shutil.which("kubectl") is None:
+        pytest.skip("kubectl not installed")
     out = subprocess.check_output(
         ["kubectl", "kustomize", kustomization],
         cwd=ROOT,
