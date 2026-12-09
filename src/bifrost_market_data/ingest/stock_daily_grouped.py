@@ -13,6 +13,7 @@ cannot undo the adjustment from the corporate-action feed. Measured 2026-10-02.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Mapping
 
 from bifrost_market_data.ingest._upsert import (
@@ -57,11 +58,20 @@ async def handle_stock_daily_grouped(job: JobRow, client: Any, conn: Any) -> Map
 
     ``from`` is the trade date used for the Polygon path. ``to`` is accepted for
     symmetry with ``stock_daily`` but ignored (grouped endpoint is single-day).
+
+    Every bar is stored under that requested session, never under the UTC date
+    of the vendor's ``t``: the page is one session by contract, and from the
+    2026-12-07 session on the vendor's ``t`` fell on the next UTC day (the
+    overnight session appeared in the minute bars the same day), which filed
+    each session's whole market under the following date. ``t_date_mismatch``
+    in the result counts the bars whose ``t`` disagrees, so the drift stays
+    visible without moving the bars.
     """
     payload = job.payload or {}
     date_str = str(payload.get("from") or payload.get("date") or "").strip()
     if not date_str:
         raise ValueError("stock_daily_grouped payload requires from (trade date)")
+    session = date.fromisoformat(date_str)
     market = str(payload.get("market") or "stocks").strip().lower() or "stocks"
     locale = str(payload.get("locale") or "us").strip().lower() or "us"
 
@@ -73,16 +83,19 @@ async def handle_stock_daily_grouped(job: JobRow, client: Any, conn: Any) -> Map
     )
     results = list(data.get("results") or [])
     rows: list[tuple[Any, ...]] = []
+    t_date_mismatch = 0
     for bar in results:
         if not isinstance(bar, dict) or bar.get("t") is None:
             continue
         symbol = str(bar.get("T") or "").strip().upper()
         if not symbol:
             continue
+        if epoch_ms_to_date(bar["t"]) != session:
+            t_date_mismatch += 1
         rows.append(
             (
                 symbol,
-                epoch_ms_to_date(bar["t"]),
+                session,
                 as_float(bar.get("o")),
                 as_float(bar.get("h")),
                 as_float(bar.get("l")),
@@ -106,6 +119,7 @@ async def handle_stock_daily_grouped(job: JobRow, client: Any, conn: Any) -> Map
     return {
         "rows_written": n,
         "date": date_str,
+        "t_date_mismatch": t_date_mismatch,
         "market": market,
         "truncated": bool(data.get("truncated")),
         "pages": data.get("pages") or 1,

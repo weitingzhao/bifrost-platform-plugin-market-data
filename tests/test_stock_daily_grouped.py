@@ -139,3 +139,26 @@ async def test_the_unadjusted_backfill_needs_a_date() -> None:
 
     with pytest.raises(ValueError, match="from"):
         await handle_stock_daily_unadjusted(make_job("stock_daily_unadjusted", {}), mock_client(), FakeConn())
+
+
+@pytest.mark.asyncio
+async def test_stock_daily_grouped_stamps_requested_session_not_t_date() -> None:
+    # A t on the next UTC day (the 2026-12-07 sessions on were filed one day late);
+    # 2026-12-09 01:00 UTC is 2026-12-08 20:00 New York.
+    client = mock_client(
+        fetch_grouped_daily={
+            "results": [{"T": "AAPL", "t": 1_796_778_000_000, "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 1}],
+            "pages": 1,
+        }
+    )
+    conn = FakeConn()
+    result = await handle_stock_daily_grouped(
+        make_job("stock_daily_grouped", {"from": "2026-12-08"}),
+        client,
+        conn,
+    )
+    from datetime import date
+
+    rows = conn.statements[0][1]
+    assert [r[1] for r in rows] == [date(2026, 12, 8)]
+    assert result["t_date_mismatch"] == 1
