@@ -87,13 +87,15 @@ def counted(monkeypatch) -> list[str]:
 
 def _get(monkeypatch, path: str, conn: _Conn) -> dict[str, Any]:
     monkeypatch.setattr(mod, "require_db", lambda: conn)
+    monkeypatch.setattr(mod, "connect_db", lambda **_k: conn)
+    mod.DB_SUMMARY_CACHE.clear()
     resp = TestClient(create_app()).get(path)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
 
 def test_freshness_answers_the_same_rows_as_db_summary(monkeypatch, counted) -> None:
-    summary = _get(monkeypatch, "/market/coverage/db-summary", _Conn(_ROWS))
+    summary = _get(monkeypatch, "/market/coverage/db-summary?refresh=true", _Conn(_ROWS))
     fresh = _get(monkeypatch, "/market/coverage/freshness", _Conn(_ROWS))
 
     assert len(fresh["freshness"]) == len(_ROWS) == len(summary["freshness"])
@@ -116,12 +118,12 @@ def test_freshness_does_not_count_the_database(monkeypatch, counted) -> None:
     assert out["ok"] is True and out["source"] == "db"
     assert len(conn.sql) == 1 and "FROM ops_jobs.ingest_freshness" in conn.sql[0]
 
-    _get(monkeypatch, "/market/coverage/db-summary", _Conn(_ROWS))
+    _get(monkeypatch, "/market/coverage/db-summary?refresh=true", _Conn(_ROWS))
     assert counted, "db-summary still carries the counts its pages read"
 
 
 def test_a_failed_read_is_an_empty_list_on_both(monkeypatch, counted) -> None:
-    for path in ("/market/coverage/freshness", "/market/coverage/db-summary"):
+    for path in ("/market/coverage/freshness", "/market/coverage/db-summary?refresh=true"):
         conn = _Conn(_ROWS)
         conn.boom = True
         assert _get(monkeypatch, path, conn)["freshness"] == []

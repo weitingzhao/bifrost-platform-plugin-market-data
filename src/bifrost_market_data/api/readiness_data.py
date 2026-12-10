@@ -545,14 +545,40 @@ def readiness_date_coverage(
         conn.close()
 
 
-@router.get("/financials-by-instrument-type")
-def readiness_financials_by_instrument_type() -> dict[str, Any]:
-    """Distinct symbol counts per report_type in stock_financials."""
-    conn = require_db()
+#: Four DISTINCT counts over the stock_financials view took 72 s a request over the week to 2026-12-09; the reader
+#: gets the last answer instead.
+FINANCIALS_BY_TYPE_CACHE = BackgroundCache("financials-by-instrument-type")
+#: No gateway sits in front of the background pass, so it gets a real budget.
+FINANCIALS_BY_TYPE_STATEMENT_TIMEOUT = "600s"
+#: Same keys, no figures: "still counting" is not served as a count of zero.
+_FINANCIALS_BY_TYPE_EMPTY: dict[str, Any] = {"ok": True, "counts": {}}
+
+
+def _financials_by_type_payload() -> dict[str, Any]:
+    conn = connect_db(statement_timeout=FINANCIALS_BY_TYPE_STATEMENT_TIMEOUT)
     try:
         return query_financials_by_instrument_type(conn)
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 — a close that fails must not lose the answer
+            pass
+
+
+@router.get("/financials-by-instrument-type")
+def readiness_financials_by_instrument_type(
+    refresh: bool = Query(False, description="recompute instead of reading the cached answer"),
+) -> dict[str, Any]:
+    """Distinct symbol counts per report_type in stock_financials."""
+    if not refresh:
+        return FINANCIALS_BY_TYPE_CACHE.read(
+            "financials-by-instrument-type", _financials_by_type_payload, empty=_FINANCIALS_BY_TYPE_EMPTY
+        )
+    try:
+        return FINANCIALS_BY_TYPE_CACHE.compute_now("financials-by-instrument-type", _financials_by_type_payload)
+    except Exception as exc:
+        logger.exception("readiness financials by instrument type failed")
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------

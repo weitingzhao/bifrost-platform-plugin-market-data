@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
+
+import pytest
 from fastapi.testclient import TestClient
 
 from bifrost_market_data.api.app import create_app
@@ -71,13 +74,43 @@ def test_coverage_db_summary(monkeypatch) -> None:
         "generated_at": "2026-08-06T12:00:00Z",
     }
     monkeypatch.setattr(mod, "query_db_summary", lambda *_a, **_k: sample)
-    monkeypatch.setattr(mod, "require_db", lambda: _DummyConn())
+    monkeypatch.setattr(mod, "connect_db", lambda **_k: _DummyConn())
+    mod.DB_SUMMARY_CACHE.clear()
     client = TestClient(create_app())
-    resp = client.get("/market/coverage/db-summary")
+    resp = client.get("/market/coverage/db-summary?refresh=true")
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
     assert data["counts"]["tickers"] == 10
+
+
+# 2026-12-09: both took over 60 s inside the request while an open panel asked every 60 s (BifrostAPIHighLatency).
+@pytest.mark.parametrize(
+    ("module", "cache", "path"),
+    [
+        ("coverage", "DB_SUMMARY_CACHE", "/market/coverage/db-summary"),
+        ("readiness_data", "FINANCIALS_BY_TYPE_CACHE", "/market/readiness/financials-by-instrument-type"),
+    ],
+)
+def test_the_slow_counts_never_run_inside_a_request(monkeypatch, module: str, cache: str, path: str) -> None:
+    mod = importlib.import_module(f"bifrost_market_data.api.{module}")
+    started: list[str] = []
+    held = getattr(mod, cache)
+    held.clear()
+    monkeypatch.setattr(held, "start_refresh", lambda key, _compute: started.append(key) or True)
+    monkeypatch.setattr(mod, "connect_db", lambda **_k: pytest.fail("the request reached the database"))
+    monkeypatch.setattr(mod, "require_db", lambda: pytest.fail("the request reached the database"))
+
+    first = TestClient(create_app()).get(path).json()
+    assert started, "a recompute is under way"
+    assert first["computing"] is True
+    assert first["counts"] == {}, "still counting is not a count of zero"
+
+    held._store(started[0], {"ok": True, "counts": {"stock_daily": 7}})
+    again = TestClient(create_app()).get(path).json()
+    assert again["counts"] == {"stock_daily": 7}
+    assert again["computing"] is False
+    held.clear()
 
 
 def test_coverage_inventory(monkeypatch) -> None:

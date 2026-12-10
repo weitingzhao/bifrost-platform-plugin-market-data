@@ -873,13 +873,44 @@ def coverage_inventory(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.get("/db-summary")
-def coverage_db_summary() -> dict[str, Any]:
-    conn = require_db()
+#: The counts took 63 s a request over the week to 2026-12-09 while one open panel asked every 60 s, which held
+#: BifrostAPIHighLatency up; the reader gets the last answer instead.
+DB_SUMMARY_CACHE = BackgroundCache("db-summary")
+
+#: What a caller sees before the first count has finished: no figures, not zeros.
+_DB_SUMMARY_EMPTY: dict[str, Any] = {
+    "ok": True,
+    "source": "db",
+    "counts": {},
+    "estimated": list(_ESTIMATED_COUNTS),
+    "freshness": [],
+    "generated_at": None,
+}
+
+
+def _db_summary_payload() -> dict[str, Any]:
+    conn = connect_db(statement_timeout=INVENTORY_STATEMENT_TIMEOUT)
     try:
         return query_db_summary(conn)
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 — a close that fails must not lose the answer
+            pass
+
+
+@router.get("/db-summary")
+def coverage_db_summary(
+    refresh: bool = Query(False, description="recompute instead of reading the cached answer"),
+) -> dict[str, Any]:
+    """Row counts per table; the freshness in it is as old as the counts (``/freshness`` reads it live)."""
+    if not refresh:
+        return DB_SUMMARY_CACHE.read("db-summary", _db_summary_payload, empty=_DB_SUMMARY_EMPTY)
+    try:
+        return DB_SUMMARY_CACHE.compute_now("db-summary", _db_summary_payload)
+    except Exception as exc:
+        logger.exception("coverage db summary failed")
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/freshness")
