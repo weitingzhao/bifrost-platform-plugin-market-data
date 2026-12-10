@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from bifrost_market_data.api.deps import connect_db, polygon_key_configured, table_exists
 from bifrost_market_data.api.health import _probe_db
 from bifrost_market_data.contracts import deadline_for_dimension
-from bifrost_market_data.session import deadline, is_late, resolve_session
+from bifrost_market_data.session import deadline, is_late, resolve_session, session_close
 
 router = APIRouter(tags=["status"])
 
@@ -89,6 +89,8 @@ def query_status_summary(conn: Any) -> dict[str, Any]:
         "polygon_configured": polygon_key_configured(),
         "freshness_summary": freshness,
         "session": session_day.isoformat() if hasattr(session_day, "isoformat") else None,
+        # When that session closed: a run before it was the previous session's, whatever its UTC date (TD-590).
+        "session_close": session_close(session_day).isoformat() if session_day is not None else None,
     }
 
 
@@ -105,6 +107,7 @@ def market_status() -> dict[str, Any]:
             "polygon_configured": polygon_key_configured(),
             "freshness_summary": [],
             "session": None,
+            "session_close": None,
         }
     try:
         return query_status_summary(conn)

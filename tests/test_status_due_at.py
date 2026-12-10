@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+from bifrost_market_data.api import status_ext
 from bifrost_market_data.api.status_ext import annotate_due
 from bifrost_market_data.session import deadline
 
@@ -49,3 +50,29 @@ def test_dimension_without_contract_gets_nulls() -> None:
     annotate_due(items, [None], session=SESSION, now=now)
     assert items[0]["due_at"] is None
     assert items[0]["late"] is None
+
+
+def test_status_says_when_its_session_closed(monkeypatch) -> None:
+    class Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+        def execute(self, *_a):
+            return None
+
+        def fetchall(self):
+            return [("option_snapshot", datetime(2026, 12, 2, 21, 30, tzinfo=timezone.utc), "ok", 1)]
+
+    class Conn:
+        def cursor(self):
+            return Cur()
+
+    monkeypatch.setattr(status_ext, "_probe_db", lambda: "ok")
+    monkeypatch.setattr(status_ext, "table_exists", lambda *_a: True)
+    monkeypatch.setattr(status_ext, "resolve_session", lambda *_a: (SESSION, True))
+    out = status_ext.query_status_summary(Conn())
+    assert out["session"] == "2026-12-02"
+    assert out["session_close"] == "2026-12-02T21:00:00+00:00"
